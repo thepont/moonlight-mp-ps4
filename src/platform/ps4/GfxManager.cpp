@@ -504,41 +504,30 @@ GfxResult GfxManager::beginFrame() {
     Impl* impl = m_impl;
     FrameResource& frame = impl->frames[m_frameIndex];
 
-    // Ensure the frame resource is safe to reuse: the display must no longer
-    // be showing this buffer (flip completed).
     if (frame.submitted) {
-        // Wait for the flip that presented this buffer to complete.
-        // Use the flip event queue to avoid busy-spinning.
-        OrbisVideoOutFlipStatus flipStatus;
-        int32_t rc = sceVideoOutGetFlipStatus(impl->videoOutHandle, &flipStatus);
-        if (rc != ORBIS_OK) {
-            gfxDiagPrint("[gfx] beginFrame: flip status query failed");
-            return GfxResult(GfxResultCategory::SynchronizationFailure,
-                             static_cast<uint32_t>(rc));
-        }
+        const auto bufferIndex = static_cast<int32_t>(m_frameIndex);
+        for (;;) {
+            OrbisVideoOutFlipStatus flipStatus;
+            int32_t rc = sceVideoOutGetFlipStatus(impl->videoOutHandle, &flipStatus);
+            if (rc != ORBIS_OK) {
+                gfxDiagPrint("[gfx] beginFrame: flip status query failed");
+                return GfxResult(GfxResultCategory::SynchronizationFailure,
+                                 static_cast<uint32_t>(rc));
+            }
 
-        // The flip is complete when the flip status count has advanced past
-        // the flipArg we submitted for this frame.
-        if (flipStatus.flipArg < frame.flipArg) {
-            // Wait on the flip event queue until the flip completes.
+            // The queued flip must have happened and scanout must have moved on.
+            if (flipStatus.flipArg >= frame.flipArg &&
+                flipStatus.currentBuffer != bufferIndex) {
+                break;
+            }
+
             OrbisKernelEvent evt;
             int32_t count = 0;
-            for (;;) {
-                rc = sceKernelWaitEqueue(impl->flipQueue, &evt, 1, &count, nullptr);
-                if (rc != ORBIS_OK) {
-                    gfxDiagPrint("[gfx] beginFrame: flip event wait failed");
-                    return GfxResult(GfxResultCategory::SynchronizationFailure,
-                                     static_cast<uint32_t>(rc));
-                }
-                rc = sceVideoOutGetFlipStatus(impl->videoOutHandle, &flipStatus);
-                if (rc != ORBIS_OK) {
-                    gfxDiagPrint("[gfx] beginFrame: flip status query failed");
-                    return GfxResult(GfxResultCategory::SynchronizationFailure,
-                                     static_cast<uint32_t>(rc));
-                }
-                if (flipStatus.flipArg >= frame.flipArg) {
-                    break;
-                }
+            rc = sceKernelWaitEqueue(impl->flipQueue, &evt, 1, &count, nullptr);
+            if (rc != ORBIS_OK) {
+                gfxDiagPrint("[gfx] beginFrame: flip event wait failed");
+                return GfxResult(GfxResultCategory::SynchronizationFailure,
+                                 static_cast<uint32_t>(rc));
             }
         }
     }
@@ -645,8 +634,8 @@ GfxResult GfxManager::present() {
     // submit-done state, and without this call it never arrives.
     sceGnmSubmitDone();
 
-    // Assign a unique flipArg for this frame.
-    int64_t flipArg = static_cast<int64_t>(impl->flipCount);
+    // Reserve zero for VideoOut status before the first flip.
+    const int64_t flipArg = static_cast<int64_t>(impl->flipCount) + 1;
     frame.flipArg = flipArg;
 
     // Submit the flip to VideoOut.
@@ -661,8 +650,7 @@ GfxResult GfxManager::present() {
                          static_cast<uint32_t>(rc));
     }
 
-    // Mark the frame as submitted; it must not be reused until the flip
-    // completes.
+    // Track this submission until VideoOut has finished displaying the buffer.
     frame.submitted = true;
 
     // Advance the frame index and mark the frame inactive.
