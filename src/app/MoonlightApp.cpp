@@ -1990,6 +1990,19 @@ void MoonlightApp::render() {
         return;
     }
 
+    // Overlay composition does not use the display framebuffer. Prepare it
+    // while the previous buffer is still being scanned out, before waiting
+    // for the next buffer to become writable. The previous GPU video draw has
+    // completed before renderFrame returns, so its staging data is no longer
+    // in use here.
+    if (m_streamActive) {
+        const uint64_t overlayStartUs = kLogStreamFrameTiming ? sceKernelGetProcessTime() : 0;
+        prepareStreamOverlay();
+        if (kLogStreamFrameTiming) {
+            m_timingOverlayUs = sceKernelGetProcessTime() - overlayStartUs;
+        }
+    }
+
     // Acquire and prepare the next writable frame.
     // Instrumentation: record the vsync-wait entry time so the stall inside
     // beginFrame() (the flip-wait) can be measured.
@@ -2013,15 +2026,7 @@ void MoonlightApp::render() {
     // directly into the GfxManager framebuffer, bypassing the CPU UI
     // compositor. The CPU UI compositor is suppressed during streaming.
     if (m_streamActive) {
-        // Prepare the in-stream overlay BEFORE presenting: detect changes,
-        // re-render into the CPU overlay compositor, and stage it into the GPU
-        // renderer's WC_GARLIC buffer. presentStreamVideoFrame() then blends
-        // the staged overlay over the video in a single submission.
-        const uint64_t overlayStartUs = kLogStreamFrameTiming ? sceKernelGetProcessTime() : 0;
-        prepareStreamOverlay();
-        if (kLogStreamFrameTiming) {
-            m_timingOverlayUs = sceKernelGetProcessTime() - overlayStartUs;
-        }
+        // The staged overlay is blended with video in a single GPU submission.
         bool presented = presentStreamVideoFrame();
         if (!presented) {
             // No decoded frame available yet — clear to black. The in-stream
