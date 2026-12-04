@@ -105,6 +105,7 @@ struct Settings {
     StreamBitrate    bitrate    = StreamBitrate::B20;
     /// Stream video codec preference. Default Auto.
     StreamCodec      codec      = StreamCodec::Auto;
+    bool             balancedFramePacing = false;
     bool             quitAppOnStreamExit = false;
     PresentationStyle presentationStyle = PresentationStyle::PlayStation;
     /// When enabled, a non-interactive statistics overlay is shown during an

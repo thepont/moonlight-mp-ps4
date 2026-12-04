@@ -105,20 +105,16 @@ public:
 private:
     // --- Layout geometry ----------------------------------------------------
     float panelW() const { return 960.0f; }
-    float panelH() const { return 940.0f; }
+    float panelH() const { return 984.0f; }
     float panelX() const { return (1920.0f - panelW()) * 0.5f; }
     float panelY() const { return (1080.0f - panelH()) * 0.5f; }
     float margin() const { return 24.0f; }
-    float rowHeight() const { return 44.0f; }
+    float rowHeight() const { return 40.0f; }
     float titleBlockHeight() const { return 48.0f; }
     float sectionHeaderHeight() const { return 32.0f; }
     float separatorHeight() const { return 28.0f; }
 
-    /// The Y position of the top of the row at `rowIndex`. Rows 0-5 are under
-    /// the STREAM header; rows 6-8 (Presentation Style, Show Quit App Dialog,
-    /// Check for Updates) are under the CLIENT header; rows 9-10 (Speakers,
-    /// Game Optimization) are under the HOST header; rows 11-13 (Stick Deadzone,
-    /// Swap Face Buttons, Gyro Motion) are under the GAMEPAD header.
+    /// The Y position of the top of the settings row, including section headers.
     float rowTop(int rowIndex) const;
 
     /// Draw a single row into `comp` at the given Y position.

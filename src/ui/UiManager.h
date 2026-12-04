@@ -151,6 +151,27 @@ struct UiInput {
 // SettingsViewState
 // ---------------------------------------------------------------------------
 
+namespace SettingsRow {
+enum : int {
+    Resolution,
+    FrameRate,
+    Bitrate,
+    Codec,
+    FramePacing,
+    QuitAppOnExit,
+    StreamStatistics,
+    PresentationStyle,
+    ShowQuitAppDialog,
+    CheckForUpdates,
+    Speakers,
+    GameOptimization,
+    StickDeadzone,
+    SwapFaceButtons,
+    GyroMotion,
+    Count
+};
+}
+
 /// Minimal UI data contract for the Settings overlay.
 struct SettingsViewState {
     int  resolutionIndex = 1;   ///< 0 = 720p, 1 = 1080p, 2 = 4K.
@@ -158,6 +179,7 @@ struct SettingsViewState {
     int  bitrateIndex = 2;      ///< 0 = 5, 1 = 10, 2 = 20, 3 = 40, 4 = 80 Mbps.
     /// Codec index: 0 = Auto, 1 = AVC/H.264, 2 = HEVC/H.265.
     int  codecIndex = 0;
+    bool balancedFramePacing = false;
     bool quitAppOnStreamExit = false;
     /// Presentation style index: 0 = PlayStation, 1 = Grid.
     int  presentationStyleIndex = 0;
