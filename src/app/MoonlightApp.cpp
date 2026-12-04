@@ -994,8 +994,6 @@ AppResult MoonlightApp::run() {
         }
         ++frameCount;
 
-        // Keep the process alive; the loop runs indefinitely.
-        sceKernelUsleep(1000);
     }
     // ------------------------------------------------------------------------
 

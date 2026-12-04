@@ -280,9 +280,6 @@ constexpr size_t kInputQueueCapacity = 32;
 /// Sized to accommodate high-bitrate (40/80 Mbps) and 4K IDR keyframes.
 constexpr size_t kMaxVideoUnitSize = 8 * 1024 * 1024;
 
-/// Worker idle sleep in microseconds (when no input and not stopping).
-constexpr uint64_t kWorkerIdleSleepUs = 1000;
-
 /// Direct memory page size (64 KiB).
 constexpr size_t kDmemPageSize = 65536;
 
@@ -449,8 +446,6 @@ struct VideoDecoder::Impl {
     std::deque<VideoDecoderUpdate> updateQueue;
 
     // --- Worker wake --------------------------------------------------------
-    pthread_mutex_t wakeMutex;
-    bool wakeMutexInit = false;
     pthread_cond_t wakeCond;
     bool wakeCondInit = false;
 
@@ -1159,23 +1154,17 @@ void* VideoDecoder::decoderWorker(void* arg) {
 
         // Wait for the next encoded video unit.
         EncodedVideoUnit unit;
-        bool gotUnit = false;
         pthread_mutex_lock(&impl->inputMutex);
-        if (!impl->inputQueue.empty()) {
-            unit = std::move(impl->inputQueue.front());
-            impl->inputQueue.pop_front();
-            gotUnit = true;
+        while (impl->inputQueue.empty() && !impl->stopRequested.load()) {
+            pthread_cond_wait(&impl->wakeCond, &impl->inputMutex);
         }
+        if (impl->stopRequested.load()) {
+            pthread_mutex_unlock(&impl->inputMutex);
+            break;
+        }
+        unit = std::move(impl->inputQueue.front());
+        impl->inputQueue.pop_front();
         pthread_mutex_unlock(&impl->inputMutex);
-
-        if (!gotUnit) {
-            // No input available. Wait briefly or check stop.
-            if (impl->stopRequested.load()) {
-                break;
-            }
-            sceKernelUsleep(kWorkerIdleSleepUs);
-            continue;
-        }
 
         // Check for stop request after wait.
         if (impl->stopRequested.load()) {
@@ -1624,12 +1613,6 @@ VideoDecoderResult VideoDecoder::initialize() {
         }
         m_impl->updateMutexInit = true;
     }
-    if (!m_impl->wakeMutexInit) {
-        if (pthread_mutex_init(&m_impl->wakeMutex, nullptr) != 0) {
-            return VideoDecoderResult(VideoDecoderResultCategory::InvalidState);
-        }
-        m_impl->wakeMutexInit = true;
-    }
     if (!m_impl->wakeCondInit) {
         if (pthread_cond_init(&m_impl->wakeCond, nullptr) != 0) {
             return VideoDecoderResult(VideoDecoderResultCategory::InvalidState);
@@ -1982,7 +1965,16 @@ void VideoDecoder::stop() {
     }
 
     // Mark stop requested.
-    m_impl->stopRequested = true;
+    if (m_impl->inputMutexInit) {
+        pthread_mutex_lock(&m_impl->inputMutex);
+        m_impl->stopRequested = true;
+        if (m_impl->wakeCondInit) {
+            pthread_cond_broadcast(&m_impl->wakeCond);
+        }
+        pthread_mutex_unlock(&m_impl->inputMutex);
+    } else {
+        m_impl->stopRequested = true;
+    }
     m_impl->state = VideoDecoderState::Stopping;
 
     // Join the worker thread.
@@ -2081,6 +2073,10 @@ bool VideoDecoder::pushEncodedUnit(EncodedVideoUnit&& unit) {
     }
 
     pthread_mutex_lock(&m_impl->inputMutex);
+    if (m_impl->stopRequested.load()) {
+        pthread_mutex_unlock(&m_impl->inputMutex);
+        return false;
+    }
     if (m_impl->inputQueue.size() >= kInputQueueCapacity) {
         if (unit.frameType == 1 /* FRAME_TYPE_IDR */) {
             // Incoming IDR resets the reference chain: drop queued P-frames so
@@ -2104,6 +2100,7 @@ bool VideoDecoder::pushEncodedUnit(EncodedVideoUnit&& unit) {
         }
     }
     m_impl->inputQueue.push_back(std::move(unit));
+    pthread_cond_signal(&m_impl->wakeCond);
     pthread_mutex_unlock(&m_impl->inputMutex);
 
     return true;
@@ -2217,10 +2214,6 @@ void VideoDecoder::shutdown() {
     if (m_impl->wakeCondInit) {
         pthread_cond_destroy(&m_impl->wakeCond);
         m_impl->wakeCondInit = false;
-    }
-    if (m_impl->wakeMutexInit) {
-        pthread_mutex_destroy(&m_impl->wakeMutex);
-        m_impl->wakeMutexInit = false;
     }
     if (m_impl->updateMutexInit) {
         pthread_mutex_destroy(&m_impl->updateMutex);
