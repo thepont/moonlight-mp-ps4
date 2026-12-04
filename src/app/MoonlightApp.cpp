@@ -961,11 +961,20 @@ AppResult MoonlightApp::run() {
         //   5. render                    — prepare and submit rendering
         //   6. present                   — present completed frame
 
+        const uint64_t phaseStartUs = kLogStreamFrameTiming ? sceKernelGetProcessTime() : 0;
         pollPlatformEvents();
         pollInput();
+        const uint64_t inputEndUs = kLogStreamFrameTiming ? sceKernelGetProcessTime() : 0;
         // Compute current monotonic time (ms) for host freshness tracking.
         processAsyncResults(m_currTimestamp / 1000);
+        const uint64_t asyncEndUs = kLogStreamFrameTiming ? sceKernelGetProcessTime() : 0;
         update(m_deltaTime);
+        if (kLogStreamFrameTiming) {
+            const uint64_t updateEndUs = sceKernelGetProcessTime();
+            m_timingInputUs = inputEndUs - phaseStartUs;
+            m_timingAsyncUs = asyncEndUs - inputEndUs;
+            m_timingUpdateUs = updateEndUs - asyncEndUs;
+        }
         render();
         present();
 
@@ -1394,6 +1403,12 @@ void MoonlightApp::pollInput() {
 // Online, MoonlightApp schedules a serverinfo query. ServerInfoManager results
 // are applied back into HostManager on the main thread.
 void MoonlightApp::processAsyncResults(uint64_t nowMs) {
+    processDiscoveryResults(nowMs);
+    processServerInfoResults(nowMs);
+    processSessionResults();
+}
+
+void MoonlightApp::processDiscoveryResults(uint64_t nowMs) {
     // --- 1. Consume discovery updates and schedule serverinfo queries ------
     if (m_discovery && m_discovery->isRunning() && m_hostManager) {
         ml::HostDiscoveryUpdate update;
@@ -1452,7 +1467,9 @@ void MoonlightApp::processAsyncResults(uint64_t nowMs) {
             }
         }
     }
+}
 
+void MoonlightApp::processServerInfoResults(uint64_t nowMs) {
     // --- 2. Consume completed serverinfo results ---------------------------
     if (m_serverInfoManager && m_hostManager) {
         ml::ServerInfoUpdate siUpdate;
@@ -1700,7 +1717,9 @@ void MoonlightApp::processAsyncResults(uint64_t nowMs) {
             }
         }
     }
+}
 
+void MoonlightApp::processSessionResults() {
     // --- 3. Consume completed pairing updates ------------------------------
     if (m_pairingManager && m_hostManager) {
         ml::PairingUpdate pairingUpdate;
@@ -1971,6 +1990,19 @@ void MoonlightApp::render() {
         return;
     }
 
+    // Overlay composition does not use the display framebuffer. Prepare it
+    // while the previous buffer is still being scanned out, before waiting
+    // for the next buffer to become writable. The previous GPU video draw has
+    // completed before renderFrame returns, so its staging data is no longer
+    // in use here.
+    if (m_streamActive) {
+        const uint64_t overlayStartUs = kLogStreamFrameTiming ? sceKernelGetProcessTime() : 0;
+        prepareStreamOverlay();
+        if (kLogStreamFrameTiming) {
+            m_timingOverlayUs = sceKernelGetProcessTime() - overlayStartUs;
+        }
+    }
+
     // Acquire and prepare the next writable frame.
     // Instrumentation: record the vsync-wait entry time so the stall inside
     // beginFrame() (the flip-wait) can be measured.
@@ -1994,11 +2026,7 @@ void MoonlightApp::render() {
     // directly into the GfxManager framebuffer, bypassing the CPU UI
     // compositor. The CPU UI compositor is suppressed during streaming.
     if (m_streamActive) {
-        // Prepare the in-stream overlay BEFORE presenting: detect changes,
-        // re-render into the CPU overlay compositor, and stage it into the GPU
-        // renderer's WC_GARLIC buffer. presentStreamVideoFrame() then blends
-        // the staged overlay over the video in a single submission.
-        prepareStreamOverlay();
+        // The staged overlay is blended with video in a single GPU submission.
         bool presented = presentStreamVideoFrame();
         if (!presented) {
             // No decoded frame available yet — clear to black. The in-stream
@@ -2837,16 +2865,21 @@ void MoonlightApp::logStreamFrameTiming() {
     const uint64_t dPtsUs =
         m_timingHavePrev ? (m_timingFramePtsUs - m_timingPrevFramePtsUs) : 0;
 
-    char buf[256];
+    char buf[384];
     snprintf(buf, sizeof(buf),
              "[stream-timing] frame=%llu vsyncWaitUs=%llu convUs=%llu "
-             "flipGapUs=%llu dFrame=%llu dPtsUs=%llu",
+             "flipGapUs=%llu dFrame=%llu dPtsUs=%llu inputUs=%llu "
+             "asyncUs=%llu updateUs=%llu overlayUs=%llu",
              static_cast<unsigned long long>(m_timingFrameNumber),
              static_cast<unsigned long long>(vsyncWaitUs),
              static_cast<unsigned long long>(convUs),
              static_cast<unsigned long long>(flipGapUs),
              static_cast<unsigned long long>(dFrame),
-             static_cast<unsigned long long>(dPtsUs));
+             static_cast<unsigned long long>(dPtsUs),
+             static_cast<unsigned long long>(m_timingInputUs),
+             static_cast<unsigned long long>(m_timingAsyncUs),
+             static_cast<unsigned long long>(m_timingUpdateUs),
+             static_cast<unsigned long long>(m_timingOverlayUs));
     diagPrint(buf);
 
     // Retain this frame's state as the baseline for the next frame.

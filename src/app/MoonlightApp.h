@@ -668,6 +668,10 @@ private:
     // residual 60fps stutter. Only meaningful while a stream is active and a
     // frame was presented. Guarded by kLogStreamFrameTiming in MoonlightApp.cpp.
     uint64_t m_timingRenderStartUs = 0;   ///< Just before beginFrame() (vsync wait entry).
+    uint64_t m_timingInputUs = 0;         ///< Platform events and controller input.
+    uint64_t m_timingAsyncUs = 0;         ///< Async result processing.
+    uint64_t m_timingUpdateUs = 0;        ///< Application and UI updates.
+    uint64_t m_timingOverlayUs = 0;       ///< In-stream overlay preparation.
     uint64_t m_timingVsyncWakeUs = 0;     ///< Just after beginFrame() returns (t0).
     uint64_t m_timingConvertStartUs = 0;  ///< Start of NV12→RGBA conversion.
     uint64_t m_timingConvertEndUs = 0;    ///< End of conversion+blit+overlay.
@@ -825,6 +829,9 @@ private:
     /// Phase 3: Consume completed worker results.
     /// `nowMs` is the current monotonic application time in milliseconds.
     void processAsyncResults(uint64_t nowMs);
+    void processDiscoveryResults(uint64_t nowMs);
+    void processServerInfoResults(uint64_t nowMs);
+    void processSessionResults();
 
     /// Phase 4: Update application and screen state.
     void update(float deltaTime);
