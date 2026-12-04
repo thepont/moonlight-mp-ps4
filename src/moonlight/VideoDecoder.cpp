@@ -39,6 +39,7 @@
 // ===============================================================================
 
 #include "VideoDecoder.h"
+#include "DecoderInputQueue.h"
 
 // --- moonlight-common-c (C) header — confined to this translation unit --------
 #include "Limelight.h"   // LiRequestIdrFrame()
@@ -1154,17 +1155,10 @@ void* VideoDecoder::decoderWorker(void* arg) {
 
         // Wait for the next encoded video unit.
         EncodedVideoUnit unit;
-        pthread_mutex_lock(&impl->inputMutex);
-        while (impl->inputQueue.empty() && !impl->stopRequested.load()) {
-            pthread_cond_wait(&impl->wakeCond, &impl->inputMutex);
-        }
-        if (impl->stopRequested.load()) {
-            pthread_mutex_unlock(&impl->inputMutex);
+        if (!waitForDecoderInput(impl->inputMutex, impl->wakeCond,
+                                 impl->inputQueue, impl->stopRequested, unit)) {
             break;
         }
-        unit = std::move(impl->inputQueue.front());
-        impl->inputQueue.pop_front();
-        pthread_mutex_unlock(&impl->inputMutex);
 
         // Check for stop request after wait.
         if (impl->stopRequested.load()) {
@@ -1965,13 +1959,9 @@ void VideoDecoder::stop() {
     }
 
     // Mark stop requested.
-    if (m_impl->inputMutexInit) {
-        pthread_mutex_lock(&m_impl->inputMutex);
-        m_impl->stopRequested = true;
-        if (m_impl->wakeCondInit) {
-            pthread_cond_broadcast(&m_impl->wakeCond);
-        }
-        pthread_mutex_unlock(&m_impl->inputMutex);
+    if (m_impl->inputMutexInit && m_impl->wakeCondInit) {
+        stopDecoderInput(m_impl->inputMutex, m_impl->wakeCond,
+                         m_impl->stopRequested);
     } else {
         m_impl->stopRequested = true;
     }
@@ -2072,38 +2062,11 @@ bool VideoDecoder::pushEncodedUnit(EncodedVideoUnit&& unit) {
         return false;
     }
 
-    pthread_mutex_lock(&m_impl->inputMutex);
-    if (m_impl->stopRequested.load()) {
-        pthread_mutex_unlock(&m_impl->inputMutex);
-        return false;
-    }
-    if (m_impl->inputQueue.size() >= kInputQueueCapacity) {
-        if (unit.frameType == 1 /* FRAME_TYPE_IDR */) {
-            // Incoming IDR resets the reference chain: drop queued P-frames so
-            // the keyframe and its SPS/PPS are always preserved.
-            for (auto it = m_impl->inputQueue.begin(); it != m_impl->inputQueue.end();) {
-                if (it->frameType != 1) {
-                    it = m_impl->inputQueue.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-            if (m_impl->inputQueue.size() >= kInputQueueCapacity) {
-                m_impl->inputQueue.pop_front();
-            }
-        } else {
-            // Queue full on a P-frame: reject rather than silently evicting an
-            // earlier IDR or reference frame while reporting DR_OK. Returning
-            // false causes StreamSessionManager to return DR_NEED_IDR.
-            pthread_mutex_unlock(&m_impl->inputMutex);
-            return false;
-        }
-    }
-    m_impl->inputQueue.push_back(std::move(unit));
-    pthread_cond_signal(&m_impl->wakeCond);
-    pthread_mutex_unlock(&m_impl->inputMutex);
-
-    return true;
+    // Reject an overflowing P-frame so the caller can request an IDR; an
+    // incoming IDR instead replaces stale queued interframes.
+    return enqueueDecoderInput(m_impl->inputMutex, m_impl->wakeCond,
+                               m_impl->inputQueue, m_impl->stopRequested,
+                               std::move(unit), kInputQueueCapacity);
 }
 
 // ---------------------------------------------------------------------------
