@@ -288,7 +288,7 @@ struct UiManager::Impl {
 
     // --- Settings overlay state ---------------------------------------------
     bool settingsOverlayOpen = false;   ///< Whether the Settings overlay is open.
-    int  settingsSelectedRow = 0;       ///< Selected settings row (0..8).
+    int  settingsSelectedRow = SettingsRow::Resolution;
     SettingsViewState settingsView;     ///< Editable working copy.
     /// Whether 4K output is available (current VideoOut resolution >1080p AND
     /// PS4 Pro build active). When false, the Resolution option cycles only
@@ -1318,10 +1318,10 @@ bool UiManager::buildSettingsRenderState(SettingsRenderState& out) const {
     addRow("Resolution",
            m_impl->settingsView.resolutionIndex == 2 ? "4K" :
            (m_impl->settingsView.resolutionIndex == 0 ? "720p" : "1080p"),
-           true, 0);
+           true, SettingsRow::Resolution);
     addRow("Frame Rate",
            m_impl->settingsView.frameRateIndex == 0 ? "30 FPS" : "60 FPS",
-           true, 1);
+           true, SettingsRow::FrameRate);
     // Flag the bitrate value when it exceeds the recommended bitrate for the
     // current codec / resolution / frame-rate (the standard Moonlight client
     // value for those specs). The renderer draws such values emphasized
@@ -1334,39 +1334,42 @@ bool UiManager::buildSettingsRenderState(SettingsRenderState& out) const {
         m_impl->hevcAvailable);
     const bool bitrateOverRecommended =
         m_impl->settingsView.bitrateIndex > recommendedBitrateIndex;
-    addRow("Bitrate", bitrateValue, true, 2, bitrateOverRecommended);
-    addRow("Codec", codecValue, true, 3);
+    addRow("Bitrate", bitrateValue, true, SettingsRow::Bitrate, bitrateOverRecommended);
+    addRow("Codec", codecValue, true, SettingsRow::Codec);
+    addRow("Frame Pacing",
+           m_impl->settingsView.balancedFramePacing ? "Balanced" : "Lowest Latency",
+           true, SettingsRow::FramePacing);
     addRow("Quit App on Exit",
            m_impl->settingsView.quitAppOnStreamExit ? "On" : "Off",
-           true, 4);
+           true, SettingsRow::QuitAppOnExit);
     addRow("Stream Statistics",
            m_impl->settingsView.streamStatisticsEnabled ? "On" : "Off",
-           true, 5);
+           true, SettingsRow::StreamStatistics);
     addRow("Presentation Style",
            m_impl->settingsView.presentationStyleIndex == 0 ? "CrossBar" : "Grid",
-           true, 6);
+           true, SettingsRow::PresentationStyle);
     addRow("Show Quit App Dialog",
            m_impl->settingsView.showQuitAppDialog ? "On" : "Off",
-           true, 7);
+           true, SettingsRow::ShowQuitAppDialog);
     static const std::string kVerStr = std::string("v") + UiStrings::kVersionNumber;
     addRow("Check for Updates",
            kVerStr.c_str(),
-           true, 8);
+           true, SettingsRow::CheckForUpdates);
     addRow("Speakers",
            m_impl->settingsView.muteHostSpeakers ? "Muted" : "Unmuted",
-           true, 9);
+           true, SettingsRow::Speakers);
     addRow("Game Optimization",
            m_impl->settingsView.optimizeGameSettings ? "On" : "Off",
-           true, 10);
+           true, SettingsRow::GameOptimization);
     char deadzoneStr[16];
     snprintf(deadzoneStr, sizeof(deadzoneStr), "%d%%", m_impl->settingsView.stickDeadzonePercent);
-    addRow("Stick Deadzone", deadzoneStr, true, 11);
+    addRow("Stick Deadzone", deadzoneStr, true, SettingsRow::StickDeadzone);
     addRow("Swap Face Buttons",
            m_impl->settingsView.swapFaceButtons ? "On" : "Off",
-           true, 12);
+           true, SettingsRow::SwapFaceButtons);
     addRow("Gyro Motion",
            m_impl->settingsView.gyroMotionEnabled ? "On" : "Off",
-           true, 13);
+           true, SettingsRow::GyroMotion);
 
     out = std::move(state);
     return true;
@@ -1999,7 +2002,7 @@ void UiManager::processInput(const UiInput& input) {
         if (input.upPressed && m_impl->settingsSelectedRow > 0) {
             m_impl->settingsSelectedRow--;
         }
-        if (input.downPressed && m_impl->settingsSelectedRow < 13) {
+        if (input.downPressed && m_impl->settingsSelectedRow < SettingsRow::Count - 1) {
             m_impl->settingsSelectedRow++;
         }
         if (m_impl->settingsSelectedRow != prevRow) {
@@ -2016,7 +2019,7 @@ void UiManager::processInput(const UiInput& input) {
         }
 
         if (input.acceptPressed) {
-            if (m_impl->settingsSelectedRow == 8) {
+            if (m_impl->settingsSelectedRow == SettingsRow::CheckForUpdates) {
                 // Check for updates
                 UiIntent intent(UiIntentType::CheckForUpdates);
                 intent.settings = m_impl->settingsView;
@@ -2428,7 +2431,7 @@ void UiManager::Impl::cycleSettingsRow(int rowIndex, int direction) {
     const int step = (direction < 0) ? -1 : +1;
 
     switch (rowIndex) {
-    case 0: {
+    case SettingsRow::Resolution: {
         // Cycle resolution. 720p is skipped when the codec resolves to HEVC
         // (no HEVC 720p preset): the cycle is then 1080p <-> (4K if
         // available). Otherwise it is 720p -> 1080p -> (4K if available) ->
@@ -2455,20 +2458,20 @@ void UiManager::Impl::cycleSettingsRow(int rowIndex, int direction) {
         applyAutoBitrate();
         break;
     }
-    case 1:
+    case SettingsRow::FrameRate:
         // Two options: 30 / 60 FPS. A toggle.
         settingsView.frameRateIndex =
             (settingsView.frameRateIndex == 0) ? 1 : 0;
         // Auto-select the bitrate for the new frame rate.
         applyAutoBitrate();
         break;
-    case 2:
+    case SettingsRow::Bitrate:
         // Cycle bitrate: 5 -> 10 -> 20 -> 40 -> 80 -> 5 (forward), and the
         // reverse for backward. Manual override: the user may pick any preset.
         settingsView.bitrateIndex =
             (settingsView.bitrateIndex + step + 5) % 5;
         break;
-    case 3:
+    case SettingsRow::Codec:
         // Cycle codec: Auto -> AVC -> (HEVC if available) -> Auto (forward),
         // and the reverse for backward.
         if (hevcAvailable) {
@@ -2484,13 +2487,16 @@ void UiManager::Impl::cycleSettingsRow(int rowIndex, int direction) {
         clampResolutionForCodec();
         applyAutoBitrate();
         break;
-    case 4:
+    case SettingsRow::FramePacing:
+        settingsView.balancedFramePacing = !settingsView.balancedFramePacing;
+        break;
+    case SettingsRow::QuitAppOnExit:
         settingsView.quitAppOnStreamExit = !settingsView.quitAppOnStreamExit;
         break;
-    case 5:
+    case SettingsRow::StreamStatistics:
         settingsView.streamStatisticsEnabled = !settingsView.streamStatisticsEnabled;
         break;
-    case 6:
+    case SettingsRow::PresentationStyle:
         settingsView.presentationStyleIndex =
             (settingsView.presentationStyleIndex == 0) ? 1 : 0;
         presentationStyle =
@@ -2498,19 +2504,19 @@ void UiManager::Impl::cycleSettingsRow(int rowIndex, int direction) {
                 ? ml::PresentationStyle::PlayStation
                 : ml::PresentationStyle::Grid;
         break;
-    case 7:
+    case SettingsRow::ShowQuitAppDialog:
         settingsView.showQuitAppDialog = !settingsView.showQuitAppDialog;
         break;
-    case 8:
-        // Row 8 is "Check for Updates" (action handled on accept)
+    case SettingsRow::CheckForUpdates:
+        // The update action is handled on accept.
         break;
-    case 9:
+    case SettingsRow::Speakers:
         settingsView.muteHostSpeakers = !settingsView.muteHostSpeakers;
         break;
-    case 10:
+    case SettingsRow::GameOptimization:
         settingsView.optimizeGameSettings = !settingsView.optimizeGameSettings;
         break;
-    case 11: {
+    case SettingsRow::StickDeadzone: {
         static const int kDeadzones[] = { 0, 5, 8, 10, 15, 20 };
         const int numDeadzones = static_cast<int>(sizeof(kDeadzones) / sizeof(kDeadzones[0]));
         int currentIndex = 2; // Default 8%
@@ -2524,10 +2530,10 @@ void UiManager::Impl::cycleSettingsRow(int rowIndex, int direction) {
         settingsView.stickDeadzonePercent = kDeadzones[currentIndex];
         break;
     }
-    case 12:
+    case SettingsRow::SwapFaceButtons:
         settingsView.swapFaceButtons = !settingsView.swapFaceButtons;
         break;
-    case 13:
+    case SettingsRow::GyroMotion:
         settingsView.gyroMotionEnabled = !settingsView.gyroMotionEnabled;
         break;
     default:

@@ -2906,12 +2906,14 @@ bool MoonlightApp::presentStreamVideoFrame() {
         }
     }
 
-    // --- 3. Acquire the latest decoded frame --------------------------------
+    // --- 3. Acquire a decoded frame ----------------------------------------
     // If a new frame is available, retire the old held frame (move it into
     // m_retiredFrames) and hold the new one. If no new frame is available,
     // keep displaying the last held frame so a static scene does not go black.
     ml::DecodedVideoFrame newFrame;
-    if (m_videoDecoder->tryAcquireLatestFrame(newFrame)) {
+    const bool balancedFramePacing =
+        m_settingsManager && m_settingsManager->settings().balancedFramePacing;
+    if (m_videoDecoder->tryAcquireFrame(newFrame, balancedFramePacing, m_timingVsyncWakeUs)) {
         if (newFrame.isValid()) {
             if (m_heldDecodedFrame.isValid()) {
                 // Retire the old frame instead of releasing it immediately.
@@ -6092,6 +6094,7 @@ void MoonlightApp::openSettingsOverlay() {
         view.resolutionIndex = 1;
     }
     view.frameRateIndex = (s.frameRate == ml::StreamFrameRate::Fps30) ? 0 : 1;
+    view.balancedFramePacing = s.balancedFramePacing;
     view.bitrateIndex = (s.bitrate == ml::StreamBitrate::B5) ? 0 :
                         (s.bitrate == ml::StreamBitrate::B10) ? 1 :
                         (s.bitrate == ml::StreamBitrate::B40) ? 3 :
@@ -6138,6 +6141,7 @@ void MoonlightApp::closeSettingsOverlay(const ui::SettingsViewState& edited) {
     s.frameRate = (edited.frameRateIndex == 0)
                       ? ml::StreamFrameRate::Fps30
                       : ml::StreamFrameRate::Fps60;
+    s.balancedFramePacing = edited.balancedFramePacing;
     s.bitrate = (edited.bitrateIndex == 0) ? ml::StreamBitrate::B5 :
                 (edited.bitrateIndex == 1) ? ml::StreamBitrate::B10 :
                 (edited.bitrateIndex == 3) ? ml::StreamBitrate::B40 :

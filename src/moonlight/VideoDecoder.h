@@ -187,7 +187,7 @@ struct EncodedVideoUnit {
 /// the lease; destruction releases the surface back to the decoder.
 ///
 /// The main-thread presentation path acquires frames via
-/// VideoDecoder::tryAcquireLatestFrame() and releases them by calling
+/// VideoDecoder::tryAcquireFrame() and releases them by calling
 /// release() or letting the frame go out of scope.
 class DecodedVideoFrame {
 public:
@@ -330,10 +330,10 @@ public:
     /// Returns true if accepted, false if the queue is full (unit dropped).
     bool pushEncodedUnit(EncodedVideoUnit&& unit);
 
-    /// Acquire the latest decoded frame. Drops older queued frames.
-    /// Returns true if a frame was acquired into `out`, false if none
-    /// available. The caller owns the returned frame and must release it.
-    bool tryAcquireLatestFrame(DecodedVideoFrame& out);
+    /// Acquire a decoded frame for the current display refresh.
+    /// Balanced pacing queues decoded frames in display order. Lowest Latency
+    /// takes the newest frame. The caller owns any frame returned in `out`.
+    bool tryAcquireFrame(DecodedVideoFrame& out, bool balanced, uint64_t refreshTimeUs);
 
     /// Read the cumulative decode statistics counters (non-destructive).
     /// Fills `out.decodedFrames`, `out.decodeTotalUs`, and `out.decodeCount`.
