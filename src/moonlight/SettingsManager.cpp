@@ -215,6 +215,11 @@ bool SettingsManager::initialize() {
             continue;
         }
 
+        if (keyLen == 12 && strncmp(key, "frame_pacing", keyLen) == 0) {
+            m_impl->settings.balancedFramePacing = strcmp(value, "balanced") == 0;
+            continue;
+        }
+
         // --- quit_app_on_stream_exit ---------------------------------------
         if (strncmp(key, "quit_app_on_stream_exit", keyLen) == 0 &&
             keyLen == 23) {
@@ -420,6 +425,8 @@ bool SettingsManager::save() {
     fprintf(f, "framerate=%d\n", framerate);
     fprintf(f, "bitrate=%d\n", bitrate);
     fprintf(f, "codec=%d\n", codec);
+    fprintf(f, "frame_pacing=%s\n",
+            m_impl->settings.balancedFramePacing ? "balanced" : "low_latency");
     fprintf(f, "quit_app_on_stream_exit=%d\n", quitOnExit);
     fprintf(f, "presentation_style=%s\n", presentation);
     fprintf(f, "stream_statistics=%d\n", streamStats);

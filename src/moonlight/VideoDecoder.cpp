@@ -440,6 +440,8 @@ struct VideoDecoder::Impl {
     pthread_mutex_t decodedMutex;
     bool decodedMutexInit = false;
     std::deque<DecodedVideoFrame::Impl*> decodedQueue;
+    bool pacingPrimed = false;
+    uint64_t lastPacedFrameUs = 0;
 
     // --- Update queue -------------------------------------------------------
     pthread_mutex_t updateMutex;
@@ -1921,6 +1923,8 @@ VideoDecoderResult VideoDecoder::start(const VideoDecoderConfiguration& config) 
     m_impl->inputQueue.clear();
     pthread_mutex_unlock(&m_impl->inputMutex);
     pthread_mutex_lock(&m_impl->decodedMutex);
+    m_impl->pacingPrimed = false;
+    m_impl->lastPacedFrameUs = 0;
     while (!m_impl->decodedQueue.empty()) {
         delete m_impl->decodedQueue.front();
         m_impl->decodedQueue.pop_front();
@@ -2109,19 +2113,48 @@ bool VideoDecoder::pushEncodedUnit(EncodedVideoUnit&& unit) {
 // Decoded-frame acquisition
 // ---------------------------------------------------------------------------
 
-bool VideoDecoder::tryAcquireLatestFrame(DecodedVideoFrame& out) {
+bool VideoDecoder::tryAcquireFrame(DecodedVideoFrame& out, bool balanced,
+                                   uint64_t refreshTimeUs) {
     if (!m_impl) {
         return false;
     }
 
     pthread_mutex_lock(&m_impl->decodedMutex);
+    const size_t queued = m_impl->decodedQueue.size();
+    if (balanced && (queued != 0 || m_impl->pacingPrimed)) {
+        // Allow for refresh jitter while keeping 30 FPS streams on alternate
+        // refreshes of the 60 Hz display.
+        const uint64_t minIntervalUs = 800000 / m_impl->config.fps;
+        if (m_impl->lastPacedFrameUs != 0 &&
+            refreshTimeUs - m_impl->lastPacedFrameUs < minIntervalUs) {
+            pthread_mutex_unlock(&m_impl->decodedMutex);
+            return false;
+        }
+
+        // Wait for a spare decoded frame after startup or an underrun.
+        if (queued == 0) {
+            m_impl->pacingPrimed = false;
+        }
+        if (!m_impl->pacingPrimed && queued < kDecodedQueueDepth) {
+            pthread_mutex_unlock(&m_impl->decodedMutex);
+            return false;
+        }
+        m_impl->pacingPrimed = true;
+        m_impl->lastPacedFrameUs = refreshTimeUs;
+    } else {
+        // A subsequent switch to Balanced starts with a fresh reserve.
+        m_impl->pacingPrimed = false;
+        m_impl->lastPacedFrameUs = 0;
+    }
+
     if (m_impl->decodedQueue.empty()) {
         pthread_mutex_unlock(&m_impl->decodedMutex);
         return false;
     }
 
-    // Latest-frame semantics: drop all but the newest frame.
-    while (m_impl->decodedQueue.size() > 1) {
+    // The producer already caps the queue and drops its oldest frame when
+    // full. Lowest Latency additionally discards any older frame at display time.
+    while (!balanced && m_impl->decodedQueue.size() > 1) {
         DecodedVideoFrame::Impl* old = m_impl->decodedQueue.front();
         m_impl->decodedQueue.pop_front();
         m_impl->decodedFrameDrops.fetch_add(1);

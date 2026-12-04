@@ -96,30 +96,16 @@ ps4::Rect SettingsRenderer::panelBounds() const {
 }
 
 float SettingsRenderer::rowTop(int rowIndex) const {
-    // Rows 0-5 are under the STREAM header (after the title block).
-    // Rows 6-8 (Presentation Style, Show Quit App Dialog, Check for Updates) are under the CLIENT header.
-    // Rows 9-10 (Speakers, Game Optimization) are under the HOST header.
-    // Rows 11-13 (Stick Deadzone, Swap Face Buttons, Gyro Motion) are under the GAMEPAD header.
     const float baseY = panelY() + margin() + titleBlockHeight() + sectionHeaderHeight();
-    if (rowIndex <= 5) {
-        return baseY + rowIndex * rowHeight();
+    int sectionsBeforeRow = 0;
+    for (const int firstRow : {SettingsRow::PresentationStyle, SettingsRow::Speakers,
+                              SettingsRow::StickDeadzone}) {
+        if (rowIndex >= firstRow) {
+            ++sectionsBeforeRow;
+        }
     }
-    // Rows 6-8: after rows 0-5, a separator, and the CLIENT header.
-    const float clientRowTop =
-        baseY + 6 * rowHeight() + separatorHeight() + sectionHeaderHeight();
-    if (rowIndex <= 8) {
-        return clientRowTop + (rowIndex - 6) * rowHeight();
-    }
-    // Rows 9-10: after row 8, a separator, and the HOST header.
-    const float hostRowTop =
-        clientRowTop + 3 * rowHeight() + separatorHeight() + sectionHeaderHeight();
-    if (rowIndex <= 10) {
-        return hostRowTop + (rowIndex - 9) * rowHeight();
-    }
-    // Rows 11-13: after row 10, a separator, and the GAMEPAD header.
-    const float gamepadRowTop =
-        hostRowTop + 2 * rowHeight() + separatorHeight() + sectionHeaderHeight();
-    return gamepadRowTop + (rowIndex - 11) * rowHeight();
+    return baseY + rowIndex * rowHeight() +
+           sectionsBeforeRow * (separatorHeight() + sectionHeaderHeight());
 }
 
 ps4::Rect SettingsRenderer::rowBounds(int rowIndex) const {
@@ -174,8 +160,7 @@ void SettingsRenderer::renderFull(const SettingsRenderState& state,
     comp.drawText(ps4::FontRasterizer::FontFace::Bold, UiStrings::kStreamSection,
                   contentX, streamHeaderY + baselineY, 200, 200, 210);
 
-    // Rows 0-5 (under STREAM).
-    for (int i = 0; i < 6 && i < static_cast<int>(state.rows.size()); ++i) {
+    for (int i = 0; i < SettingsRow::PresentationStyle && i < static_cast<int>(state.rows.size()); ++i) {
         drawRow(state.rows[i], i, rowTop(i), comp);
     }
 
@@ -183,38 +168,37 @@ void SettingsRenderer::renderFull(const SettingsRenderState& state,
     drawSeparators(comp);
 
     // "CLIENT" section header.
-    const float clientHeaderY = rowTop(6) - sectionHeaderHeight();
+    const float clientHeaderY = rowTop(SettingsRow::PresentationStyle) - sectionHeaderHeight();
     m_fonts->getHorizontalLayout(ps4::FontRasterizer::FontFace::Bold,
                                  baselineY, lineHeight);
     comp.drawText(ps4::FontRasterizer::FontFace::Bold, UiStrings::kClientSection,
                   contentX, clientHeaderY + baselineY, 200, 200, 210);
 
-    // Rows 6-8 (Presentation Style, Show Quit App Dialog, Check for Updates) under CLIENT.
-    for (int i = 6; i < 9 && i < static_cast<int>(state.rows.size()); ++i) {
+    for (int i = SettingsRow::PresentationStyle; i < SettingsRow::Speakers &&
+         i < static_cast<int>(state.rows.size()); ++i) {
         drawRow(state.rows[i], i, rowTop(i), comp);
     }
 
     // "HOST" section header.
-    const float hostHeaderY = rowTop(9) - sectionHeaderHeight();
+    const float hostHeaderY = rowTop(SettingsRow::Speakers) - sectionHeaderHeight();
     m_fonts->getHorizontalLayout(ps4::FontRasterizer::FontFace::Bold,
                                  baselineY, lineHeight);
     comp.drawText(ps4::FontRasterizer::FontFace::Bold, UiStrings::kHostSection,
                   contentX, hostHeaderY + baselineY, 200, 200, 210);
 
-    // Rows 9-10 (Speakers, Game Optimization) under HOST.
-    for (int i = 9; i < 11 && i < static_cast<int>(state.rows.size()); ++i) {
+    for (int i = SettingsRow::Speakers; i < SettingsRow::StickDeadzone &&
+         i < static_cast<int>(state.rows.size()); ++i) {
         drawRow(state.rows[i], i, rowTop(i), comp);
     }
 
     // "GAMEPAD" section header.
-    const float gamepadHeaderY = rowTop(11) - sectionHeaderHeight();
+    const float gamepadHeaderY = rowTop(SettingsRow::StickDeadzone) - sectionHeaderHeight();
     m_fonts->getHorizontalLayout(ps4::FontRasterizer::FontFace::Bold,
                                  baselineY, lineHeight);
     comp.drawText(ps4::FontRasterizer::FontFace::Bold, UiStrings::kGamepadSection,
                   contentX, gamepadHeaderY + baselineY, 200, 200, 210);
 
-    // Rows 11-13 (Stick Deadzone, Swap Face Buttons, Gyro Motion) under GAMEPAD.
-    for (int i = 11; i < 14 && i < static_cast<int>(state.rows.size()); ++i) {
+    for (int i = SettingsRow::StickDeadzone; i < static_cast<int>(state.rows.size()); ++i) {
         drawRow(state.rows[i], i, rowTop(i), comp);
     }
 
@@ -252,19 +236,19 @@ void SettingsRenderer::drawSeparators(ps4::UiCompositor& comp) {
     // same gap between the separator and the heading as the STREAM heading has
     // from the separator above it. Visual order: rows -> spacing -> separator
     // -> gap -> heading.
-    const float clientSepY = rowTop(6) - sectionHeaderHeight() - 8.0f;
+    const float clientSepY = rowTop(SettingsRow::PresentationStyle) - sectionHeaderHeight() - 8.0f;
     comp.fillRect(px, static_cast<int>(clientSepY), pw, 2,
                   UiTheme::kSeparatorR, UiTheme::kSeparatorG, UiTheme::kSeparatorB, 255);
 
     // Separator between CLIENT and HOST sections. Placed above the HOST
     // heading, after the spacing gap that follows the CLIENT rows, with the
     // same gap to the heading as the STREAM heading has.
-    const float hostSepY = rowTop(9) - sectionHeaderHeight() - 8.0f;
+    const float hostSepY = rowTop(SettingsRow::Speakers) - sectionHeaderHeight() - 8.0f;
     comp.fillRect(px, static_cast<int>(hostSepY), pw, 2,
                   UiTheme::kSeparatorR, UiTheme::kSeparatorG, UiTheme::kSeparatorB, 255);
 
     // Separator between HOST and GAMEPAD sections.
-    const float gamepadSepY = rowTop(11) - sectionHeaderHeight() - 8.0f;
+    const float gamepadSepY = rowTop(SettingsRow::StickDeadzone) - sectionHeaderHeight() - 8.0f;
     comp.fillRect(px, static_cast<int>(gamepadSepY), pw, 2,
                   UiTheme::kSeparatorR, UiTheme::kSeparatorG, UiTheme::kSeparatorB, 255);
 }
