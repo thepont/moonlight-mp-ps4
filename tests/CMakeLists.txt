@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.18)
+project(moonlight_host_tests LANGUAGES CXX)
+
+enable_testing()
+find_package(Threads REQUIRED)
+add_executable(decoder_input_queue_test decoder_input_queue_test.cpp)
+target_compile_features(decoder_input_queue_test PRIVATE cxx_std_17)
+target_include_directories(decoder_input_queue_test PRIVATE ../src)
+target_link_libraries(decoder_input_queue_test PRIVATE Threads::Threads)
+add_test(NAME decoder_input_queue COMMAND decoder_input_queue_test)
