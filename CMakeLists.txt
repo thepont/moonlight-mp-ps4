@@ -71,6 +71,12 @@ target_include_directories(moonlight-common-c SYSTEM PRIVATE
 
 # Neutralize the upstream -Werror (OpenOrbis clang flags warnings as errors).
 target_compile_options(moonlight-common-c PRIVATE -Wno-error)
+target_compile_options(moonlight-common-c PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/config/ps4_sockaddr_compat.h)
+target_compile_options(enet PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/config/ps4_sockaddr_compat.h)
+
+# Compile the PS4 socket-layout regression check with every cross-build.
+add_library(ps4_socket_layout_test OBJECT tests/ps4_socket_layout_test.cpp)
+target_include_directories(ps4_socket_layout_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/config)
 
 # Replace moonlight-common-c's PlatformSockets.c with a project-owned PS4
 # implementation that uses the native sceNet* API. The OpenOrbis POSIX socket
